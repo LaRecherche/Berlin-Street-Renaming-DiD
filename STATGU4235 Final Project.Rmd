@@ -1,0 +1,100 @@
+---
+title: "Berlin Street Renaming DiD"
+author: "Linden James"
+date: "December 2026"
+output: 
+  pdf_document 
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+```
+
+### Loading/Organizing Data
+
+```{r libraries}
+library(haven) # for stata file handling 
+library(tidyverse) # for data organization/visualization 
+library(patchwork) # for multi-figure plotting 
+library(synthdid) # for SDiD; citation info in report 
+library(fixest) # for comparison to manual TWFE 
+```
+
+```{r load-clean-data}
+clean_df <- read_dta("study_2_replication_data.dta") %>% 
+  filter(dist_n != 861) %>% # this district has no election data 
+  group_by(dist_n) %>% 
+  mutate(treated_d = any(treated == 1)) %>% 
+  ungroup() %>% 
+  mutate(
+    constituency = paste(admin_district, abgeordnetenhauswahlkreis), 
+    km_treat = antisemkm * post, 
+    log_km_treat = as_dist * post) 
+
+local_df <- clean_df %>% filter(election == "Local")
+nat_df <- clean_df %>% filter(election == "National")
+euro_df <- clean_df %>% filter(election == "European")
+
+# the AfD did not exist in 2011, so I exclude 2011 data for AfD estimates
+refine_panel <- function(data, party) {
+  if (party == "afd") data <- data %>% filter(year != "2011")
+  data 
+}
+
+parties <- c("AfD" = "afd", "CDU" = "cdu", "FDP" = "fdp", 
+             "Green Party" = "green", "SPD" = "spd", "Die Linke" = "left",
+             "Turnout" = "turnout")
+```
+
+First, I plot the trends of the treated and control districts to assess potential pre-treatment parallel trends violations visually:
+
+```{r plot-trends, fig.height=10, fig.width=6}
+trends_df <- clean_df %>%
+  pivot_longer(cols = all_of(unname(parties)), names_to = "party", values_to = "ppvs") %>%
+  filter(!(party == "afd" & year == 2011)) %>%
+  mutate(outcome = names(parties)[match(party, parties)]) %>%
+  group_by(election, outcome, year, treated_d) %>%
+  summarise(mean_ppvs = mean(ppvs), .groups = "drop")
+
+ggplot(trends_df, aes(x = year, y = mean_ppvs, color = treated_d)) +
+  geom_vline(xintercept = 2022, linetype = "dashed") + 
+  geom_line() +
+  geom_point() +
+  facet_grid(outcome ~ election, scales = "free_y") +
+  labs(title = "Trends in Treated and Control Districts",
+       x = "Election Year", y = "Average Percentage Point Vote Share") +
+  theme_minimal()
+```
+
+Second, I calculate TWFE estimates by hand. I use the "within estimator" strategy, which involves demeaning the outcomes (the ppvs of each party) by averaging them over districts and elections. Scott Cunningham refers to this as the ["four averages and three subtractions" method.](https://mixtape.scunning.com/09-difference_in_differences)
+
+```{r manual-twfe}
+demean <- function(ppvs, data) {
+  ppvs - ave(ppvs, data$dist_n) - ave(ppvs, data$counter_all_ele) + mean(ppvs)}
+
+cluster_se <- function(x, residuals, district) {
+  district_sums <- rowsum(x * residuals, district) 
+  sqrt(n_districts / 2255 * sum(district_sums^2)) / sum(x^2)}
+
+twfe_manual <- function(data, treatment = "treated") {
+  results <- data.frame()
+  for (i in names(parties)) {
+    party_df <- refine_panel(data, parties[[i]])
+    y <- demean(party_df[[parties[[i]]]], party_df)
+    x <- demean(party_df[[treatment]], party_df)
+    model <- lm(y ~ 0 + x)
+    results <- rbind(results, data.frame(
+      outcome = i,
+      est = coef(model)[["x"]],
+      se = cluster_se(x, residuals(model), as.numeric(party_df$dist_n))))}
+  
+  results %>%
+    mutate(lower_ci = est - 1.96 * se, 
+           upper_ci = est + 1.96 * se,
+           pval = 2 * pnorm(-abs(est / se))
+    )
+  }
+```
