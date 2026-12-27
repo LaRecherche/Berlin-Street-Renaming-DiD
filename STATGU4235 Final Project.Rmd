@@ -30,7 +30,6 @@ clean_df <- read_dta("study_2_replication_data.dta") %>%
   mutate(treated_d = any(treated == 1)) %>% 
   ungroup() %>% 
   mutate(
-    constituency = paste(admin_district, abgeordnetenhauswahlkreis), 
     km_treat = antisemkm * post, 
     log_km_treat = as_dist * post) 
 
@@ -44,10 +43,13 @@ refine_panel <- function(data, party) {
   data 
 }
 
+# party list in the reverse order of the paper's plots 
 parties <- c("AfD" = "afd", "CDU" = "cdu", "FDP" = "fdp", 
              "Green Party" = "green", "SPD" = "spd", "Die Linke" = "left",
              "Turnout" = "turnout")
 ```
+
+### Pre-Treatment Trends Plots 
 
 First, I plot the trends of the treated and control districts to assess potential pre-treatment parallel trends violations visually:
 
@@ -59,7 +61,7 @@ trends_df <- clean_df %>%
   group_by(election, outcome, year, treated_d) %>%
   summarise(mean_ppvs = mean(ppvs), .groups = "drop")
 
-ggplot(trends_df, aes(x = year, y = mean_ppvs, color = treated_d)) +
+trend_plot <- ggplot(trends_df, aes(x = year, y = mean_ppvs, color = treated_d)) +
   geom_vline(xintercept = 2022, linetype = "dashed") + 
   geom_line() +
   geom_point() +
@@ -67,9 +69,14 @@ ggplot(trends_df, aes(x = year, y = mean_ppvs, color = treated_d)) +
   labs(title = "Trends in Treated and Control Districts",
        x = "Election Year", y = "Average Percentage Point Vote Share") +
   theme_minimal()
+trend_plot 
 ```
 
-Second, I calculate TWFE estimates by hand. I use the "within estimator" strategy, which involves demeaning the outcomes (the ppvs of each party) by averaging them over districts and elections. Scott Cunningham refers to this as the ["four averages and three subtractions" method.](https://mixtape.scunning.com/09-difference_in_differences)
+I agree with Becker and Colombo's assessment that pre-treatment parallel trends is plausible, at least visually, for the CDU across all election levels. However, the AfD appears to show pre-treatment parallel trends violations for the European and national level elections, which does not align with their claim that the parallel trends assumption holds for the AfD across all election levels. Also, while Becker and Colombo state that there are pre-treatment parallel trends violations for all parties except for the CDU and AfD, pre-treatment parallel trends seem quite plausible for the Green Party, SPD, and for turnout.
+
+### Manual TWFE Estimation 
+
+Second, I calculate TWFE estimates by hand. I use the "within estimator" strategy, which involves demeaning the outcomes (the ppvs of each party) by averaging them over districts and elections. Scott Cunningham refers to this as the ["four averages and three subtractions" method.](https://mixtape.scunning.com/09-difference_in_differences) Standard errors are clustered by district to preserve within-district serial correlation.
 
 ```{r manual-twfe}
 demean <- function(ppvs, data) {
@@ -77,17 +84,18 @@ demean <- function(ppvs, data) {
 
 cluster_se <- function(x, residuals, district) {
   district_sums <- rowsum(x * residuals, district) 
-  sqrt(n_districts / 2255 * sum(district_sums^2)) / sum(x^2)}
+  sqrt(2256 / 2255 * sum(district_sums^2)) / sum(x^2)} # n = 2256 districts 
 
-twfe_manual <- function(data, treatment = "treated") {
+# I include treatment as an argument to facilitate later treatment verification 
+twfe_manual <- function(data, treatment = "treated") { 
   results <- data.frame()
-  for (i in names(parties)) {
-    party_df <- refine_panel(data, parties[[i]])
-    y <- demean(party_df[[parties[[i]]]], party_df)
+  for (party in names(parties)) {
+    party_df <- refine_panel(data, parties[[party]])
+    y <- demean(party_df[[parties[[party]]]], party_df)
     x <- demean(party_df[[treatment]], party_df)
     model <- lm(y ~ 0 + x)
     results <- rbind(results, data.frame(
-      outcome = i,
+      outcome = party,
       est = coef(model)[["x"]],
       se = cluster_se(x, residuals(model), as.numeric(party_df$dist_n))))}
   
@@ -97,4 +105,226 @@ twfe_manual <- function(data, treatment = "treated") {
            pval = 2 * pnorm(-abs(est / se))
     )
   }
+```
+
+### Main DiD Reimplementation 
+
+```{r main-twfe-reimplement}
+main_twfe_results <- rbind(
+  data.frame(level = "All", twfe_manual(clean_df)), 
+  data.frame(level = "Local", twfe_manual(local_df)), 
+  data.frame(level = "National", twfe_manual(nat_df)), 
+  data.frame(level = "European", twfe_manual(euro_df))
+)
+
+knitr::kable(main_twfe_results, caption = "Main TWFE Results", digits = 2)
+```
+
+```{r twfe-plot-function}
+plot_twfe <- function(results, title) {
+  ggplot(results, aes(x = est, y = factor(outcome, levels = rev(names(parties))))) +
+    geom_vline(xintercept = 0, linetype = "dashed") +
+    geom_pointrange(aes(xmin = lower_ci, xmax = upper_ci), size = 0.3) +
+    geom_text(aes(label = round(est, 2)), vjust = -0.75, size = 4) +
+    facet_wrap(~ level) +
+    labs(title = title, x = "ATT Estimate (Percentage Point Vote Share)", y = NULL) +
+    theme_minimal()
+  }
+```
+
+```{r main-twfe-plot, fig.height=10, fig.width=6}
+main_twfe_plot <- plot_twfe(main_twfe_results, "Main TWFE Estimates by Election Level")
+main_twfe_plot 
+```
+
+These results align exactly with those obtained by Becker and Colombo. I now test whether the results of my SDiD reimplementation also align.
+
+### Synthetic DiD Reimplementation 
+
+```{r sdid-setup}
+sdid_fits <- list()
+sdid_results <- data.frame()
+for (party in names(parties)) {
+  setup <- refine_panel(clean_df, parties[[party]]) %>%
+    select(dist_n, counter_all_ele, all_of(parties[[party]]), treated) %>%
+    as.data.frame() %>%
+    panel.matrices()
+  
+  set.seed(1)
+  fit <- synthdid_estimate(setup$Y, setup$N0, setup$T0)
+  sdid_fits[[party]] <- fit
+  sdid_results <- rbind(sdid_results, data.frame(
+    outcome = party,
+    est = as.numeric(fit),
+    se = as.numeric(sqrt(vcov(fit, method = "placebo"))))
+    )
+  }
+```
+
+```{r run-sdid, cache=TRUE}
+# NB: takes time to run; results are cached 
+start_time <- Sys.time()
+sdid_results <- sdid_results %>%
+  mutate(pval = 2 * pnorm(-abs(est / se)))
+knitr::kable(sdid_results, digits = 3, caption = "Synthetic DiD Results")
+
+sdid_plots <- list()
+for (i in names(sdid_fits)) {
+  sdid_plots[[i]] <- plot(sdid_fits[[i]]) + labs(title = i)}
+sdid_plots <- wrap_plots(sdid_plots, ncol = 3) + plot_layout(guides = "collect")
+sdid_plots 
+end_time <- Sys.time() 
+sdid_dur <- end_time - start_time 
+sdid_dur 
+```
+
+Write-up here when done.
+
+### Treatment Form Verification Extension  
+
+```{r treatment-check}
+treatment_check_results <- rbind(
+  data.frame(level = "Distance (km)", twfe_manual(clean_df, "km_treat")), 
+  data.frame(level = "Log distance (km)", twfe_manual(clean_df, "log_km_treat"))
+)
+knitr::kable(treatment_check_results, caption = "Treatment Verification Results", digits = 3)
+treatment_plot <- plot_twfe(treatment_check_results, "Treatment Verification Results (treatment is distance)")
+treatment_plot 
+```
+
+Since the ATT estimates produced using the km_treat treatment specification exactly reproduce Becker and Colombo's results, and the ATT estimates produced using the log_km_treat treatment specification do not, it seems that Becker and Colombo used the non-log-transformed version of the continuous treatment specification in their paper.
+
+### "Valid Inference" Paper Extension 
+
+First, I get the iterative violations of pre-treatment parallel trends for all years in the pre-treatment period.
+
+```{r iterative-violations}
+# first get iterative violations (pre-treatment)/DiD estimate (post-treatment) 
+get_changes <- function(data, party) {
+  wide_df <- refine_panel(data, party) %>%
+    pivot_wider(id_cols = c(dist_n, treated_d), names_from = year,
+                values_from = all_of(party), names_sort = TRUE)
+  ppvs <- as.matrix(wide_df[, -(1:2)])
+  list(changes = ppvs[, -1] - ppvs[, -ncol(ppvs)],
+       treated = which(wide_df$treated_d),
+       control = which(!wide_df$treated_d))
+  }
+
+get_ivdid <- function(changes, treated, control) {
+  colMeans(changes[treated, ]) - colMeans(changes[control, ])} 
+```
+
+Second, I perform the pre-test: is the estimated severity of pre-treatment parallel trends violations smaller than the subjectively-chosen quantity, *M*?
+
+```{r define-pretest}
+# first define the estimated Spre and the pre-test  
+calc_spre <- function(iter_violations, p) {
+  mean(abs(iter_violations)^p)^(1 / p)}
+
+run_pretest <- function(data) {
+  results <- data.frame()
+  for (party in names(parties)) {
+    changes <- get_changes(data, parties[[party]])
+    ivdid <- get_ivdid(changes$changes, changes$treated, changes$control)
+    p <- ifelse(party %in% c("AfD", "Turnout"), 1, 3) # see report for justification of "p" choice 
+    
+    pre_df <- refine_panel(data, parties[[party]]) %>% filter(post == 0)
+    pre_range <- max(pre_df[[parties[[party]]]]) - min(pre_df[[parties[[party]]]])
+    results <- rbind(results, data.frame(
+      outcome = party, 
+      p = p, 
+      spre = calc_spre(ivdid[-length(ivdid)], p), 
+      m = pre_range / 50) # changed to use pre_range after 0.5 was impractical 
+    )
+  } 
+  
+  results %>% mutate(pass_pretest = spre <= m)
+} 
+```
+
+```{r run-pretest}
+# then run the pre-tests on the data 
+local_pretest <- run_pretest(local_df)
+knitr::kable(local_pretest, digits = 2, caption = "Pre-test for Local Elections")
+nat_pretest <- run_pretest(nat_df)
+knitr::kable(local_pretest, digits = 2, caption = "Pre-test for National Elections")
+euro_pretest <- run_pretest(euro_df)
+knitr::kable(local_pretest, digits = 2, caption = "Pre-test for European Elections")
+```
+
+Third, I construct new confidence intervals, following the formulae in the "Valid Inference" paper, for those parties that pass the pre-test.
+
+```{r build-cis}
+# create one confidence interval for one party 
+validinf_ci <- function(data, party, p, num_bootstrap = 1000, num_sims = 10000) {
+  changes <- get_changes(data, party)
+  ivdid <- get_ivdid(changes$changes, changes$treated, changes$control)
+  last <- length(ivdid) 
+  spre <- calc_spre(ivdid[-last], p)
+
+# estimate the covariance matrix using bootstrapping 
+  set.seed(1)
+  boot_ivdid <- matrix(NA, nrow = num_bootstrap, ncol = last)
+  for (i in 1:num_bootstrap) {
+    boot_treated <- sample(changes$treated, replace = TRUE)
+    boot_control <- sample(changes$control, replace = TRUE)
+    boot_ivdid[i, ] <- get_ivdid(changes$changes, boot_treated, boot_control)
+    }
+
+# use monte carlo simulations to approximate psi 
+  set.seed(1)
+  sims <- matrix(rnorm(num_sims * last), nrow = num_sims) %*% chol(cov(boot_ivdid))
+  psi <- numeric(num_sims)
+  for (sim in 1:num_sims) {
+    psi[sim] <- abs(sims[sim, last]) + calc_spre(sims[sim, -last], p)}
+  critval <- quantile(psi, 0.95, names = FALSE) # 95% CI 
+  data.frame(est = ivdid[[last]],
+             lower_ci = ivdid[[last]] - (spre + critval),
+             upper_ci = ivdid[[last]] + (spre + critval))
+}
+
+# construct confidence intervals for parties that passed the pre-test 
+get_validinference_ci <- function(data, pretest) {
+  passed <- pretest %>% filter(pass_pretest)
+  results <- data.frame()
+  for (party in passed$outcome) {
+    p <- passed$p[passed$outcome == party]
+    results <- rbind(results, data.frame(
+      outcome = party, 
+      validinf_ci(data, parties[[party]], p)))
+  }
+  results
+} 
+```
+
+```{r run-cis}
+# run the confidence interval function on the data 
+local_ci <- get_validinference_ci(local_df, local_pretest)
+nat_ci <- get_validinference_ci(nat_df, nat_pretest)
+euro_ci <- get_validinference_ci(euro_df, euro_pretest)
+```
+
+Fourth, I plot the results.
+
+```{r plot-validinference}
+ci_results <- rbind(
+  data.frame(level = "Local", local_ci),
+  data.frame(level = "National", nat_ci),
+  data.frame(level = "European", euro_ci))
+
+knitr::kable(ci_results, digits = 2, caption = "Valid Inference Confidence Intervals")
+ci_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre-test")
+ci_plots
+```
+
+Write-up here when done.
+
+### Saving Figures 
+
+```{r save-figures}
+ggsave("Figures/trend_plot.png", trend_plot)
+ggsave("Figures/main_twfe_plot.png", main_twfe_plot)
+ggsave("Figures/sdid_plots.png", sdid_plots)
+ggsave("Figures/treatment_plot.png", treatment_plot)
+ggsave("Figures/ci_plots.png", ci_plots)
 ```
