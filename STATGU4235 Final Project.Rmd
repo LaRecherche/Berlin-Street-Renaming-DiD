@@ -178,7 +178,7 @@ sdid_dur <- end_time - start_time
 sdid_dur 
 ```
 
-Write-up here when done.
+These SDiD results align exactly with those obtained by Becker and Colombo. I chose to run using pooled election data, inline with what Becker and Colombo did, because the SDiD works best when there are considerable pre-treatment period data: there were only two local and national elections each in the pre-treatment period, and only one European election. For a discussion of the time weights, please see section 4.2 of the report.
 
 ### Treatment Form Verification Extension  
 
@@ -317,14 +317,14 @@ ci_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre
 ci_plots
 ```
 
-Write-up here when done.
+With the chosen values of p and M and using data separated by election type, none of the parties' ATT estimates is significant under the "Valid Inference" framework: the confidence intervals of the parties that passed the pre-test all contained 0. However, while the "Valid Inference" framework corrects for the estimated severity of pre-treatment parallel trends violations and the statistical uncertainty of those estimates, it is not robust to spatial spillover effects nor anticipation effects. As such, future work should control for district-level spatial autocorrelation and investigate the existence of newspaper articles, social media posts, and other shared resources relate to the Sassmannshousen Report.
 
 ### Saving Figures 
 
 ```{r save-figures}
-ggsave("Figures/trend_plot.png", trend_plot)
-ggsave("Figures/main_twfe_plot.png", main_twfe_plot)
-ggsave("Figures/sdid_plots.png", sdid_plots)
-ggsave("Figures/treatment_plot.png", treatment_plot)
-ggsave("Figures/ci_plots.png", ci_plots)
+ggsave("Figures/trend_plot.png", trend_plot, height = 10, width = 7)
+ggsave("Figures/main_twfe_plot.png", main_twfe_plot, height = 8, width = 10)
+ggsave("Figures/sdid_plots.png", sdid_plots, height = 8, width = 12)
+ggsave("Figures/treatment_plot.png", treatment_plot, height = 5, width = 7)
+ggsave("Figures/ci_plots.png", ci_plots, height = 4, width = 10)
 ```
