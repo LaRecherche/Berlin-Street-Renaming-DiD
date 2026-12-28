@@ -6,6 +6,8 @@ output:
   pdf_document 
 editor_options: 
   chunk_output_type: console
+  markdown: 
+    wrap: 72 
 ---
 
 ```{r setup, include=FALSE}
@@ -51,7 +53,8 @@ parties <- c("AfD" = "afd", "CDU" = "cdu", "FDP" = "fdp",
 
 ### Pre-Treatment Trends Plots 
 
-First, I plot the trends of the treated and control districts to assess potential pre-treatment parallel trends violations visually:
+First, I plot the trends of the treated and control districts to assess
+potential pre-treatment parallel trends violations visually:
 
 ```{r plot-trends, fig.height=10, fig.width=6}
 trends_df <- clean_df %>%
@@ -72,11 +75,25 @@ trend_plot <- ggplot(trends_df, aes(x = year, y = mean_ppvs, color = treated_d))
 trend_plot 
 ```
 
-I agree with Becker and Colombo's assessment that pre-treatment parallel trends is plausible, at least visually, for the CDU across all election levels. However, the AfD appears to show pre-treatment parallel trends violations for the European and national level elections, which does not align with their claim that the parallel trends assumption holds for the AfD across all election levels. Also, while Becker and Colombo state that there are pre-treatment parallel trends violations for all parties except for the CDU and AfD, pre-treatment parallel trends seem quite plausible for the Green Party across all elections.
+I agree with Becker and Colombo's assessment that pre-treatment parallel trends
+is plausible, at least visually, for the CDU across all election levels.
+However, the AfD appears to show pre-treatment parallel trends violations for
+the European and national level elections, which does not align with their claim
+that the parallel trends assumption holds for the AfD across all election
+levels. Also, while Becker and Colombo state that there are pre-treatment
+parallel trends violations for all parties except for the CDU and AfD,
+pre-treatment parallel trends seem quite plausible for the Green Party across
+all elections.
 
 ### Manual TWFE Estimation 
 
-Second, I calculate TWFE estimates by hand. I use the "within estimator" strategy, which involves demeaning the outcomes (the ppvs of each party) by averaging them over districts and elections. Scott Cunningham refers to this as the ["four averages and three subtractions" method.](https://mixtape.scunning.com/09-difference_in_differences) Standard errors are clustered by district to account for within-district serial correlation.
+Second, I calculate TWFE estimates by hand. I use the "within estimator"
+strategy, which involves demeaning the outcomes (the ppvs of each party) by
+averaging them over districts and elections. Scott Cunningham refers to this as
+the ["four averages and three subtractions"
+method.](https://mixtape.scunning.com/09-difference_in_differences) Standard
+errors are clustered by district to account for within-district serial
+correlation.
 
 ```{r manual-twfe}
 demean <- function(ppvs, data) {
@@ -122,7 +139,9 @@ main_twfe_results <- rbind(
 knitr::kable(main_twfe_results, caption = "Main TWFE Results", digits = 2)
 ```
 
-These results align with those obtained by Becker and Colombo. Before plotting them, I test whether they also match the results produced using the fixest package:
+These results align with those obtained by Becker and Colombo. Before plotting
+them, I test whether they also match the results produced using the fixest
+package:
 
 ```{r fixest}
 fixest_check <- data.frame()
@@ -139,7 +158,9 @@ twfe_comparison <- main_twfe_results %>%
 knitr::kable(twfe_comparison, digits = 4, caption = "Manual TWFE vs. fixest")
 ```
 
-The results produced using twfe_manual match those produced by the fixest package, with clustered standard errors matching within 0.0001, which in turn matches those obtained by Becker and Colombo. I now plot the main TWFE results.
+The results produced using twfe_manual match those produced by the fixest
+package, with clustered standard errors matching within 0.0001, which in turn
+matches those obtained by Becker and Colombo. I now plot the main TWFE results.
 
 ```{r twfe-plot-function}
 plot_twfe <- function(results, title) {
@@ -160,7 +181,8 @@ main_twfe_plot
 
 ### Synthetic DiD Reimplementation 
 
-Fourth, I reimplement synthetic difference-in-differences using the same synthdid package used by Becker and Colombo.
+Fourth, I reimplement synthetic difference-in-differences using the same
+synthdid package used by Becker and Colombo.
 
 ```{r sdid-setup, cache=TRUE}
 # NB: takes ~45 min to run; results are cached 
@@ -195,11 +217,17 @@ sdid_plots <- wrap_plots(sdid_plots, ncol = 3) + plot_layout(guides = "collect")
 sdid_plots 
 ```
 
-These SDiD results align with those obtained by Becker and Colombo. I chose to run using pooled election data, inline with what Becker and Colombo did, because the SDiD works best when there are considerable pre-treatment period data: there were only three local and national elections each in the pre-treatment period, and only two European elections. For a discussion of the time weights, please see section 4.2 of the report.
+These SDiD results align with those obtained by Becker and Colombo. I chose to
+run using pooled election data, inline with what Becker and Colombo did, because
+the SDiD works best when there are considerable pre-treatment period data: there
+were only three local and national elections each in the pre-treatment period,
+and only two European elections. For a discussion of the time weights, please
+see section 4.2 of the report.
 
 ### Treatment Form Verification Extension  
 
-Fifth, I verify which functional form of continuous treatment exposure Becker and Colombo used in their paper.
+Fifth, I verify which functional form of continuous treatment exposure Becker
+and Colombo used in their paper.
 
 ```{r treatment-check}
 treatment_check_results <- rbind(
@@ -211,13 +239,25 @@ treatment_plot <- plot_twfe(treatment_check_results, "Treatment Verification Res
 treatment_plot 
 ```
 
-Since the ATT estimates produced using the km_treat treatment specification exactly reproduce Becker and Colombo's results, and the ATT estimates produced using the log_km_treat treatment specification do not, it seems that Becker and Colombo used the non-log-transformed version of the continuous treatment specification in their paper. Importantly, the signs of these results are flipped relative to those under the original treatment specification, because a higher value of km_treat and log_km_treat means a larger distance from the nearest Sassmannshausen-listed street or square, and therefore less DCP exposure. In this sense, the estimates produced using these continuous treatment specifications are not true ATT estimates.
+Since the ATT estimates produced using the km_treat treatment specification
+exactly reproduce Becker and Colombo's results, and the ATT estimates produced
+using the log_km_treat treatment specification do not, it seems that Becker and
+Colombo used the non-log-transformed version of the continuous treatment
+specification in their paper. Importantly, the signs of these results are
+flipped relative to those under the original treatment specification, because a
+higher value of km_treat and log_km_treat means a larger distance from the
+nearest Sassmannshausen-listed street or square, and therefore less DCP
+exposure. In this sense, the estimates produced using these continuous treatment
+specifications are not true ATT estimates.
 
 ### "Valid Inference" Paper Extension 
 
-Sixth, I construct confidence intervals (Mikhaeil and Harshaw 2026) that allow for parallel trends violations and incorporate their severity. This comprises several subparts.
+Sixth, I construct confidence intervals (Mikhaeil and Harshaw 2026) that allow
+for parallel trends violations and incorporate their severity. This comprises
+several subparts.
 
-In the first subpart, I get the iterative violations of pre-treatment parallel trends for all years in the pre-treatment period.
+In the first subpart, I get the iterative violations of pre-treatment parallel
+trends for all years in the pre-treatment period.
 
 ```{r iterative-violations}
 # first get iterative violations (pre-treatment)/DiD estimate (post-treatment) 
@@ -235,7 +275,9 @@ get_ivdid <- function(changes, treated, control) {
   colMeans(changes[treated, ]) - colMeans(changes[control, ])} 
 ```
 
-In the second subpart, I perform the pre-test: is the estimated severity of pre-treatment parallel trends violations smaller than the subjectively-chosen quantity, *M*?
+In the second subpart, I perform the pre-test: is the estimated severity of
+pre-treatment parallel trends violations smaller than the subjectively-chosen
+quantity, *M*?
 
 ```{r define-pretest}
 # first define the estimated Spre and the pre-test  
@@ -283,7 +325,10 @@ euro_pretest_0.5 <- run_pretest(euro_df, m = 0.5)
 knitr::kable(euro_pretest_0.5, digits = 2, caption = "Pre-test for European Elections, M = 0.5")
 ```
 
-Under the more restrictive *M* = 0.5, only 7 outcomes pass the pre-test as opposed to 12. Since the same outcomes that pass the *M* = 0.5 pre-test also pass the dynamic *M* pre-test, I move on to the third subpart: constructing the confidence intervals.
+Under the more restrictive *M* = 0.5, only 7 outcomes pass the pre-test as
+opposed to 12. Since the same outcomes that pass the *M* = 0.5 pre-test also
+pass the dynamic *M* pre-test, I move on to the third subpart: constructing the
+confidence intervals.
 
 ```{r build-cis}
 # create one confidence interval for one party 
@@ -348,7 +393,19 @@ ci_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre
 ci_plots
 ```
 
-With the chosen values of *p* and *M* and using data separated by election type, the ATT estimates of parties that passed the pre-tests are all nonsignificant under the "Valid Inference" framework: their confidence intervals contain 0. Notably, since Die Linke never passed the pre-tests, I do not construct confidence intervals for them, and so cannot support Becker and Colombo's argument that DCP exposure increases the vote share of Berlin's most far-left party. However, while the "Valid Inference" framework accounts for the estimated severity of pre-treatment parallel trends violations and the statistical uncertainty of those estimates, it is not robust to spatial spillover effects nor anticipation effects. As such, future work should control for district-level spatial autocorrelation and investigate the existence of newspaper articles, social media posts, and other shared resources related to the Sassmannshausen Report.
+With the chosen values of *p* and *M* and using data separated by election type,
+the ATT estimates of parties that passed the pre-tests are all nonsignificant
+under the "Valid Inference" framework: their confidence intervals contain 0.
+Notably, since Die Linke never passed the pre-tests, I do not construct
+confidence intervals for them, and so cannot support Becker and Colombo's
+argument that DCP exposure increases the vote share of Berlin's most far-left
+party. However, while the "Valid Inference" framework accounts for the estimated
+severity of pre-treatment parallel trends violations and the statistical
+uncertainty of those estimates, it is not robust to spatial spillover effects
+nor anticipation effects. As such, future work should control for district-level
+spatial autocorrelation and investigate the existence of newspaper articles,
+social media posts, and other shared resources related to the Sassmannshausen
+Report.
 
 ### Saving Figures 
 
