@@ -378,14 +378,14 @@ get_validinference_ci <- function(data, pretest) {
 
 ```{r run-cis}
 # run the confidence interval function on the data 
-local_ci <- get_validinference_ci(local_df, local_pretest_0.5)
-nat_ci <- get_validinference_ci(nat_df, nat_pretest_0.5)
-euro_ci <- get_validinference_ci(euro_df, euro_pretest_0.5)
+local_ci <- get_validinference_ci(local_df, local_pretest)
+nat_ci <- get_validinference_ci(nat_df, nat_pretest)
+euro_ci <- get_validinference_ci(euro_df, euro_pretest)
 
 # as a robustness check, I also construct intervals when M = 0.5 
-local_0.5_ci <- get_validinference_ci(local_df, local_pretest)
-nat_0.5_ci <- get_validinference_ci(nat_df, nat_pretest)
-euro_0.5_ci <- get_validinference_ci(euro_df, euro_pretest)
+local_0.5_ci <- get_validinference_ci(local_df, local_pretest_0.5)
+nat_0.5_ci <- get_validinference_ci(nat_df, nat_pretest_0.5)
+euro_0.5_ci <- get_validinference_ci(euro_df, euro_pretest_0.5)
 ```
 
 In the fourth subpart, I plot the results, first with the dynamic *M*
@@ -412,7 +412,7 @@ ci_0.5_results <- rbind(
   data.frame(level = "European", euro_0.5_ci))
 
 knitr::kable(ci_0.5_results, digits = 2, caption = "Valid Inference Confidence Intervals, M = 0.5")
-ci_0.5_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre-test, M = 0.5")
+ci_0.5_plots <- plot_twfe(ci_0.5_results, "ATT Estimates for Parties that Passed the Pre-test, M = 0.5")
 ci_0.5_plots
 ```
 
