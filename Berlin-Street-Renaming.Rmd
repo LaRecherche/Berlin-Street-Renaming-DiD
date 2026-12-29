@@ -378,12 +378,18 @@ get_validinference_ci <- function(data, pretest) {
 
 ```{r run-cis}
 # run the confidence interval function on the data 
-local_ci <- get_validinference_ci(local_df, local_pretest)
-nat_ci <- get_validinference_ci(nat_df, nat_pretest)
-euro_ci <- get_validinference_ci(euro_df, euro_pretest)
+local_ci <- get_validinference_ci(local_df, local_pretest_0.5)
+nat_ci <- get_validinference_ci(nat_df, nat_pretest_0.5)
+euro_ci <- get_validinference_ci(euro_df, euro_pretest_0.5)
+
+# as a robustness check, I also construct intervals when M = 0.5 
+local_0.5_ci <- get_validinference_ci(local_df, local_pretest)
+nat_0.5_ci <- get_validinference_ci(nat_df, nat_pretest)
+euro_0.5_ci <- get_validinference_ci(euro_df, euro_pretest)
 ```
 
-In the fourth subpart, I plot the results.
+In the fourth subpart, I plot the results, first with the dynamic *M*
+values.
 
 ```{r plot-validinference}
 ci_results <- rbind(
@@ -396,14 +402,28 @@ ci_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre
 ci_plots
 ```
 
-With the chosen values of *p* and *M* and using data separated by
-election type, the ATT estimates of parties that passed the pre-tests
-are all nonsignificant under the "Valid Inference" framework: their
-confidence intervals contain 0. Notably, since Die Linke never passed
-the pre-tests, I do not construct confidence intervals for them, and so
-cannot support Becker and Colombo's argument that DCP exposure increases
-the vote share of Berlin's most far-left party. However, while the
-"Valid Inference" framework accounts for the estimated severity of
+I also plot the results for outcomes that passed the pre-test when *M* =
+0.5.
+
+```{r plot-0.5-validinference}
+ci_0.5_results <- rbind(
+  data.frame(level = "Local", local_0.5_ci),
+  data.frame(level = "National", nat_0.5_ci),
+  data.frame(level = "European", euro_0.5_ci))
+
+knitr::kable(ci_0.5_results, digits = 2, caption = "Valid Inference Confidence Intervals, M = 0.5")
+ci_0.5_plots <- plot_twfe(ci_results, "ATT Estimates for Parties that Passed the Pre-test, M = 0.5")
+ci_0.5_plots
+```
+
+With the chosen values of *p* and both values of *M*, and using data
+separated by election type, the ATT estimates of parties that passed the
+pre-tests are all nonsignificant under the "Valid Inference" framework:
+their confidence intervals contain 0. Notably, since Die Linke never
+passed the pre-tests, I do not construct confidence intervals for them,
+and so cannot support Becker and Colombo's argument that DCP exposure
+increases the vote share of Berlin's most far-left party. However, while
+the "Valid Inference" framework accounts for the estimated severity of
 pre-treatment parallel trends violations and the statistical uncertainty
 of those estimates, it is not robust to spatial autocorrelation,
 spillover effects, nor anticipation effects. As such, future work should
@@ -411,12 +431,11 @@ control for district-level spatial autocorrelation and investigate the
 existence of newspaper articles, social media posts, and other shared
 resources related to the Sassmannshausen Report.
 
-### Saving Figures
-
-```{r save-figures}
+```{r save-figures, include=FALSE}
 ggsave("Figures/trend_plot.png", trend_plot, height = 10, width = 7)
 ggsave("Figures/main_twfe_plot.png", main_twfe_plot, height = 8, width = 10)
 ggsave("Figures/sdid_plots.png", sdid_plots, height = 8, width = 12)
 ggsave("Figures/treatment_plot.png", treatment_plot, height = 5, width = 7)
 ggsave("Figures/ci_plots.png", ci_plots, height = 4, width = 10)
+ggsave("Figures/ci_0.5_plots.png", ci_0.5_plots, height = 4, width = 10)
 ```
